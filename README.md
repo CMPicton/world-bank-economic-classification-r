@@ -26,7 +26,7 @@ The World Bank CSV is included in `data/` and the source is documented in `data/
 
 ### Regional classification
 
-QDA was used to test whether GDP growth and carbon-emission intensity could classify observations into Africa, Asia or Latin America. The model showed a relatively high overall misclassification rate (**43.94%**) and was substantially more reliable for Latin American observations than for Asian or African observations.
+QDA was used to test whether GDP growth and carbon-emission intensity could classify observations into Africa, Asia or Latin America. The QDA decision-boundary plot reports an apparent training error rate of 51.8%, while evaluation on the held-out test set produced a 43.94% misclassification rate. This indicates that regional classification using GDP growth and carbon-emission intensity remained relatively weak overall, although the model performed better for Latin American observations than for Asian or African observations.
 
 ### Trade-bloc classification
 
