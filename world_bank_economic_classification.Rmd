@@ -1,0 +1,743 @@
+---
+title: "A predictive analysis of economic growth: modelling spatial economic impacts and trade bloc performance based on World Bank indicators" 
+author: "C. Picton"
+date: "`r Sys.Date()`"
+output: pdf_document
+---
+
+
+```{r setup, include=FALSE}
+# Load libraries:
+
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(knitr)
+library(kableExtra)
+library(MASS)
+library(broom)
+library(klaR)
+
+# Read in data:
+Indicators <- as_tibble(read.csv("data/Indicators.csv"))
+```
+
+```{r, include=FALSE}
+# Tidy Data Frame: remove rows 169 to 173 that have all missing values, remove variables of no use, rename year variables, pivot year variables to make them easier to read.
+
+Indicators <- Indicators[-(169:173),] %>% dplyr::select(-(Country.Code), -(Series.Code)) %>% rename(Country = Country.Name, Indicator = Series.Name, `2000` = X2000..YR2000., `2001` = X2001..YR2001., `2002` = X2002..YR2002., `2003` = X2003..YR2003., `2004` = X2004..YR2004., `2005` = X2005..YR2005., `2006` = X2006..YR2006., `2007` = X2007..YR2007., `2008` = X2008..YR2008., `2009` = X2009..YR2009., `2010` = X2010..YR2010., `2011` = X2011..YR2011., `2012` = X2012..YR2012., `2013` = X2013..YR2013., `2014` = X2014..YR2014., `2015` = X2015..YR2015., `2016` = X2016..YR2016., `2017` = X2017..YR2017., `2018` = X2018..YR2018., `2019` = X2019..YR2019., `2020` = X2020..YR2020., `2021` = X2021..YR2021., `2022` = X2022..YR2022.) %>% 
+  
+  pivot_longer(c(`2000`, `2001`, `2002`, `2003`, `2004`, `2005`, `2006`, `2007`, `2008`, `2009`, `2010`, `2011`, `2012`, `2013`, `2014`, `2015`, `2016`, `2017`, `2018`, `2019`, `2020`, `2021`, `2022`), names_to = "Year", values_to = "Cases") %>%
+
+  pivot_wider(names_from = Indicator, values_from = Cases) %>% 
+  
+  rename(`Carbon Emission Intensity (kg/GDP)` = `Carbon intensity of GDP (kg CO2e per 2021 PPP $ of GDP)`, `Health Expenditure (USD)` = `Domestic general government health expenditure per capita (current US$)`, `Foreign Direct Investment (USD)` = `Foreign direct investment, net inflows (BoP, current US$)`, `GDP Growth (%)` = `GDP growth (annual %)`, `GDP per Capita (USD)` = `GDP per capita (current US$)`, `Measles Immunization (% of children 12-23 months)` = `Immunization, measles (% of children ages 12-23 months)`, `Total Methane Emissions (Mt CO2e)` = `Methane (CH4) emissions (total) excluding LULUCF (Mt CO2e)`) %>%
+
+  mutate(`Carbon Emission Intensity (kg/GDP)` = as.numeric(`Carbon Emission Intensity (kg/GDP)`), `Health Expenditure (USD)` = as.numeric(`Health Expenditure (USD)`), `Foreign Direct Investment (USD)` = as.numeric(`Foreign Direct Investment (USD)`), `GDP Growth (%)` = as.numeric(`GDP Growth (%)`), `GDP per Capita (USD)` = as.numeric(`GDP per Capita (USD)`), `Measles Immunization (% of children 12-23 months)` = as.numeric(`Measles Immunization (% of children 12-23 months)`), `Total Methane Emissions (Mt CO2e)` = as.numeric(`Total Methane Emissions (Mt CO2e)`), Year = as.numeric(Year)) %>%
+
+  mutate_if(is.numeric, round, digits = 2) %>%
+  
+  arrange(Year)
+
+# Group countries by continent:
+
+Indicators <- Indicators %>% mutate("Asia" = ifelse(Country == "Afghanistan" | Country == "Azerbaijan" | Country == "Bhutan" | Country == "Indonesia" | Country == "Iraq" | Country == "Malaysia" | Country == "Pakistan" | Country == "Turkmenistan", 1, 0), "Africa" = ifelse(Country == "Botswana" | Country == "Cameroon" | Country == "Chad" | Country == "Congo, Rep." | Country == "Kenya" | Country == "Libya" | Country == "Lesotho" | Country == "Morocco", 1, 0), "Latin America" = ifelse(Country == "Barbados" | Country == "Bolivia" | Country == "Brazil" | Country == "Chile" | Country == "Colombia" | Country == "El Salvador" | Country == "Guyana" | Country == "Paraguay", 1, 0)) %>% pivot_longer(c("Asia", "Africa", "Latin America"), names_to = "Region", values_to = "Value") %>% filter(Value ==1) %>% dplyr::select(-(Value)) %>% dplyr::select(Year, Country, Region, everything())
+
+# Introduce the variable "Trade Bloc Position":
+
+Indicators <- Indicators %>% mutate("Trade Bloc" = ifelse(Country == "Indonesia" | Country == "Malaysia" | Country == "Bhutan" | Country == "Pakistan" | Country == "El Salvador" | Country == "Bolivia" | Country == "Brazil" | Country == "Colombia" | Country == "Chile" | Country == "Paraguay" | Country == "Barbados" | Country == "Kenya" | Country == "Botswana" | Country == "Lesotho", 1, 0), "Non Trade Bloc" = ifelse(Country == "Afghanistan" | Country == "Azerbaijan" | Country == "Iraq" | Country == "Turkmenistan" | Country == "Guyana" | Country == "Cameroon" | Country == "Congo, Rep" | Country == "Chad" | Country == "Libya" | Country == "Morocco", 1, 0)) %>% pivot_longer(c("Trade Bloc", "Non Trade Bloc"), names_to = "Trade Bloc Position", values_to = "Value") %>% filter(Value ==1) %>% dplyr::select(-(Value)) %>% dplyr::select(Year, Country, Region, `Trade Bloc Position`, `GDP Growth (%)`, `GDP per Capita (USD)`, `Foreign Direct Investment (USD)`, `Carbon Emission Intensity (kg/GDP)`, `Total Methane Emissions (Mt CO2e)`, `Health Expenditure (USD)`, `Measles Immunization (% of children 12-23 months)`)
+
+```
+
+
+# Introduction
+
+Economic growth theories suggest that trade liberalisation within an open economy fosters economic development by promoting international comparative advantages and thus improving the lives of citizens within developing nations by increasing national productive capacity and gross domestic product levels (Ben-David & Loewy, 2003, Gulmez & Besel, 2018, p.3). Whilst the impacts of globalisation are mixed (Irwin, 2002), theory indicates that developing nations will achieve success over time as a result of proper domestic investment decisions, social infrastructures and international economic ties (Barro, 1991). Given that spatial economies which are geographically linked tend to influence each other’s economic growth (Kim, 2024), nations that share similar historical cultures, social infrastructures and labor-force composition may also converge towards similar economic growth rates if similar economic problems and spatial opportunities lead to common development pathways. Similarly, nations that exist within trade blocs (such as free trade areas and common markets) should experience an increase in economic development because of freer trade liberalisation policies, thus accelerating economic growth compared to nations not within trade blocs (Jong-Wha et al., 2008). 
+
+This report looks at 24 developing nations randomly sampled across Asia, Africa and the Latin Americas for the years 2000 to 2022, specifically examining three wealth indicators (GDP growth, GDP per capita and foreign direct investment), two environmental indicators (methane emissions and carbon dioxide intensity) and two health indicators (measles immunisation for infants and health expenditure per capita). By examining this data within the framework of economic growth theory this report attempts to understand whether economies linked by their broader geographical area share similar trends across health, wealth and environmental measures, such that regional similarities predictably effect economic growth potential, and also whether developing nations which are specifically part of free trade blocs tend to outperform other developing nations which are not, such that these trade blocs do play a significant part in fostering economic development across economic indicators. 
+
+
+# Literature review
+
+The AK model is a widely accepted economic growth theory model originating from economists Barro and Sala-i-Martin (2004). The AK model builds on earlier growth models – the neoclassical model (Solow, 1957) and endogenous R&D model (Romer, 1986) – by proposing that economic output (GDP) is a linear function of technological innovation, physical capital, human capital (knowledge and skills) and labor-force productivity levels, where labor productivity and human capital are linked and thus have the same rate of growth, physical capital levels are determined by national investment levels, and technological innovation is driven by exogenous factors. Unlike the earlier neoclassical model, the AK model proposes that through these variables long-term economic growth can always be increasing. Fumagalli et al. (2024) note that health access is directly linked to increased economic growth rates, as human capital and labor productivity are directly affected by health outcomes, and McDonald and Roberts (2006) found specifically that a reduction in infant mortality had a significant impact on increased economic growth in Africa. Moreover, environmental pollution tends to increase as nations begin to develop, following a pattern known as the environmental Kuznets curve where pollution increases as GDP capacity increases but only until a critical point of national wealth is reached, at which point increased economic growth leads to pollution reduction (Bimonte & Stabile, 2017). Thus, whilst environmental pollution is a necessary externality of economic development it is also detrimental to prosperous economic outcomes, such that environmental externality reduction is linked to increased GDP (Shi et al., 2020).  
+
+Spatial economics expands on the ideas of economic growth theory noting that spatial and geographic factors influence economic results due to the distribution of natural resources, dispersion of industry capital and composition of labor-force across neighboring nations (Kim, 2024). Capello (2015, p.210) notes that the positive effects of regional economies are that shared social values and specialised firms can lead to economic spillovers and increased production efficiency. Whilst it is well-established that spatially dependent nations tend to influence each other’s economic growth rates (Anselin, 2010), the effect of similar spatial problems, such as poor social infrastructure and labor-force inefficiency, which may constrain regional economic growth requires further investigation. 
+
+Trade blocs are regional trade areas that foster free and preferred trade amongst member nations and include economic arrangements such as economic unions (like the EU), customs unions and free trade areas (Krishna, 2005). Whilst endogenous economic growth theory, as well empirical studies, support the concept that trade blocs foster trade liberatisation and resultingly increase economic growth (Jong-Wha et al., 2008), other empirical evidence suggests that often trade blocs do not work to increase economic productivity (Berthelon, 2004). Pertinent to this analysis, 14 nations are part of growth-promoting trade blocs (World Bank, 2000), these are:  
+
+  * Indonesia and Malaysia as part of the Association of South-East Asian Nations; 
+  * Bhutan and Pakistan as part of the South Asian Association for Regional Cooperation; 
+  * El Salvador as part of the Central American Common Market; 
+  * Bolivia, Brazil, Colombia, Chile and Paraguay as part of the Latin American Integration Association; 
+  * Barbados as part of the Carribean Community and Common Market;
+  * Kenya as part of the East African Cooperation; and
+  * Botswana and Lesotho as part of the South African Customs Union.
+
+Whilst this report will attempt to study whether developing nations can be easily classified by their broader region and trade bloc status, this study may have been more effective if classical economic variables (such as labor productivity and capital investment) were used given their clear link in the literature to GDP growth.  
+
+
+# Data
+
+Data for this study was gathered at the World Development Indicators dataset webpage (https://databank.worldbank.org/source/world-development-indicators#) of the World Bank Group. The initial data frame was modified so that superfluous variables were omitted and rows of missing values were removed. Indicator names were modified to be more concise for the reader and years were grouped together under their own variable heading in order for observations to be more easily analysed. For the purposes of this investigation two variables were added to the data frame: the geographical region that the nation is part of and each nation’s trade bloc position. The final data frame (Figure. 1) thus consists of 5819 observations across 3 categorical variables (Country, Region, Trade Bloc Position) and 8 quantitative variables (Year, GDP Growth, GDP per Capita, Foreign Direct Investment, Carbon Emission Intensity, Total Methane Emissions, Health Expenditure, Measles Immunisation) for the time frame 2000 to 2022, and will look to answer the questions of interest: 
+
+  1. Do nations within a similar region share similar economic growth trends?  
+  2. Do nations within trade blocs have stronger economic growth rates and share similar economic growth patterns       compared with nations not within blocs?
+
+
+#
+
+```{r, echo=FALSE, warning = FALSE}
+
+# Create indicators table for first 12 rows:
+
+my_kable = function(x, max.rows = 12, ...) {
+  kable(x[1:max.rows, ], ...)}
+my_kable(Indicators, caption = "Economic Indicators 2000 - 2022") %>%
+  kable_styling(full_width = FALSE) %>% 
+  column_spec(1, width = "1cm") %>%
+  column_spec(2, width = "2cm") %>%
+  column_spec(3, width = "1.5cm") %>%
+  column_spec(4, width = "1cm") %>%
+  column_spec(5, width = "0.7cm") %>% 
+  column_spec(6, width = "1cm") %>% 
+  column_spec(7, width = "1cm") %>% 
+  column_spec(8, width = "1.5cm") %>% 
+  column_spec(9, width = "1.5cm") %>% 
+  column_spec(10, width = "1cm") %>% 
+  column_spec(11, width = "1.5cm")
+
+```
+
+
+# Methodology & Results: 
+
+The method of analysis for this report is an observational study of historical data and thus may add to the literature by providing correlations between the economic indicators and regional classifications but cannot prove or imply causation. The questions of interest rely on the analysis of independent quantitative variables and response categorical variables, such that classifications models are appropriate to draw relationships from the data. Before the relationships are modelled the data needs to be split between training data (70% of the data) - in order to build the model - and test data (30%) to evaluate the model’s efficacy (James et al., 2021).  
+
+Regarding the first question: whether regional areas predictably affect national economic growth rates, a multivariate quadratic discriminant analysis was employed to model whether regions can be predictably confirmed by taking all national economic data across 2000 to 2022 for the variables GDP growth and Carbon Emission Intensity. The Quadratic Discriminant Analysis models the data from a quadratic function with parameters that are multivariate normal and when used within Bayes Theorem, predict the overall classification probability for the response classes (James et al., 2021). This model was primarily chosen as there are more than two non-ordinal response classes: Asia, Latin America and Africa, but also because (1) the independence of observations (national economic date pear year) is valid and (2) because the assumption of homogeneity of variances and co-variances for the predictor variables is not true (this is illustrated in Table 2 where the variances across the variables per region are quite broad). 
+
+```{r, echo = FALSE, warning = FALSE}
+# Check if variance & co-variances for the different indicators are homogeneous:
+
+Variances_Table <- na.omit(Indicators) %>%
+    dplyr::select(-(Country), -(`Trade Bloc Position`)) %>%
+    group_by(Region) %>%
+    summarise_all(var) %>%
+    mutate_if(is.numeric, round, digits = 2)
+
+
+Variances_Table <- kable(Variances_Table, caption = "Variances and Co-Variances for Econimic Indicators and Time per Region") %>%
+  kable_styling(full_width = TRUE) %>%
+  column_spec(1, width = "0.5cm") %>%
+  column_spec(2, width = "1cm") %>% 
+  column_spec(3, width = "1cm") %>% 
+  column_spec(4, width = "1cm") %>%
+  column_spec(5, width = "1.5cm") %>% 
+  column_spec(6, width = "1.5cm") %>% 
+  column_spec(7, width = "1.5cm") %>% 
+  column_spec(8, width = "1.5cm") %>% 
+  column_spec(9, width = "1.5cm")
+
+Variances_Table
+
+```
+
+The last assumption that must be true for a quadratic discriminant analysis to be employed is that the predictor values must follow a normal distribution for each of the 3 regions. Figure 1 illustrates that only GDP growth appears to have a normal distribution, although Carbon Emission Intensity does display "normalness" whilst being skewed to the right. 
+
+```{r, echo = FALSE, warning = FALSE}
+
+# Check if the economic variables behave with normality for the 3 regions:
+
+Density_Plot <-  Indicators %>% dplyr::select(-(Country), -(`Trade Bloc Position`)) %>%
+    pivot_longer(cols = -Region, names_to = "Economic Indicator", values_to = "Value") %>% 
+    ggplot(aes(x= Value, col= Region)) +
+    geom_density() +
+    facet_wrap(~ `Economic Indicator`, nrow = 4, scales = 'free') + 
+    theme(strip.text = element_text(size=8)) +
+    labs(caption = "Figure 1. Density Plots of 7 Economic Indicators & Time for each Region")
+
+Density_Plot
+```
+
+#
+
+Figure 2 examines the outliers of Carbon Emission Intensity and finds significant outliers in the Asia region which would distort the density functions' appearance; thus in the absence of such outliers the assumption of distributive normalcy for Carbon Emission Intensity is generally valid.  
+
+#
+                   
+```{r, echo = FALSE, warning = FALSE}
+
+# Check for outliers with Carbon Intensity:
+
+DP_data <- Indicators %>% dplyr::select(Region, `Carbon Emission Intensity (kg/GDP)`)
+ ggplot(DP_data, aes(y= `Carbon Emission Intensity (kg/GDP)`)) +
+    geom_boxplot() +
+    facet_wrap(~ `Region`) + 
+    labs(title ="Boxplot for Carbon Intensity per Region", caption = "Figure. 2")
+
+```
+
+#
+
+An accurate and significant quadratic discriminant analysis model that predicts with high certainty which region any randomly chosen nation comes from based on these two economic indicators, would help to infer an existing relationship between spatial and national economies. The initial model is presented in Figure 3:  summarising the proportion of observations that each region takes up in the training data and giving the mean values for each of the predictor variables - Carbon Emission Intensity and GDP Growth - for all 3 regions - Africa, Asia and Latin America. Figure 4 further demonstrated the model that has been attained from the training data, noting that the initial model has as error rate of 51.8% but which occurs mostly on the decision boundaries lines that separate one region from another.
+
+**Figure. 3**
+```{r, echo = FALSE, warning = FALSE}
+
+# Partition data:
+
+Indicators1 <- na.omit(Indicators) %>% 
+  dplyr::select(Region, `GDP Growth (%)`, `Carbon Emission Intensity (kg/GDP)`) %>% 
+  mutate(Region = as.factor(Region))
+
+set.seed(33)
+
+train_index <- sample(1:dim(Indicators1)[1], dim(Indicators1)[1]*0.7) 
+train.df1 <- Indicators1[train_index, ]
+test.df1 <- Indicators1[-train_index, ]
+
+# Create QDA model with training data and visualise decision boundaries
+
+QDA_model <- qda(Region ~ ., data = train.df1)
+QDA_model
+
+```
+
+#
+#
+
+```{r, echo = FALSE, warning = FALSE}
+
+# Create Decision Boundary Graph:
+
+train.df11 <- train.df1 %>% rename(Carbon_Intensity = `Carbon Emission Intensity (kg/GDP)`, GDP_Growth = `GDP Growth (%)`)
+
+partimat(Region ~ Carbon_Intensity + GDP_Growth, data = train.df11, method = "qda",  main = "Figure. 4 Decision Boundaries of the QDA Model")
+
+```
+
+#
+
+Tables 3 and 4 evaluate the model over the testing dataset. Table 3 shows the models' predicted region classifications based on the first 10 combinations of GDP Growth and Carbon Emission Intensity for specific nations in a random year. Table 4 gives the probability for each Region when the model predicts regions from the two economic indicators.
+
+
+```{r, echo = FALSE, warning = FALSE}
+
+# Test QDA model with testing data
+
+QDA_predictions <- predict(QDA_model, newdata = test.df1)
+
+# Create table to show real versus predicted classifications for first 10 data entries:
+
+Region_frame <- data.frame("Region" = test.df1$Region)[1:10,]
+Class_frame <- data.frame("Predicted Region" = QDA_predictions$class)[1:10,]
+
+Table_Regions <- tibble(Region_frame, Class_frame) 
+colnames(Table_Regions) <- c("Region", "Predicted Region")
+
+Table_Regions %>% 
+    knitr::kable(,caption = "Modelled Regions for first 10 data observations")
+
+# Create table showing posterior values:
+
+head(QDA_predictions$posterior, 10) %>%
+  knitr::kable(,caption = "Model Prediction for Probability that Nations are within the Predicted Regions")
+
+```
+
+The misclassification totals of the QDA model are noted in Table 5, but better visualised in Figure 5, and the rate of misclassification is noted in Table 6.
+
+```{r, echo = FALSE, warning = FALSE}
+
+# Create misclassification table for QDA model:
+
+Misclassification_table <- table(QDA_predictions$class, test.df1$Region)
+colnames(Misclassification_table) <- c("Predicted Africa", "Predicted Asia", "Predicted Latin America")
+rownames(Misclassification_table) <- c("Actual Africa", "Actual Asia", "Actual Latin America")
+
+Misclassification_table  %>% 
+  knitr::kable(,caption = "Classification Totals") 
+```
+
+#
+
+```{r, echo = FALSE}
+
+# Calculate misclassification rate for QDA model:
+
+Misclassification1 <- mean(QDA_predictions$class != test.df1$Region)*100
+Misclassification1 %>%
+  knitr::kable(,caption = "Misclassification Rate (%)")
+```
+
+#
+
+```{r, echo = FALSE}
+
+# Create plot that shows the predicted classifications for actual regions:
+
+Misclassification_table <- as.data.frame(Misclassification_table)
+
+Misclassification_table %>% 
+  ggplot(aes(Var2, Freq, colour = Var2)) +
+  geom_col() +
+  facet_wrap(~ Var1) +
+  labs(title = "Figure.5 Model Predictions for Tesing Data", y = "# of Predictions", x = "Model Predictions") +
+  theme(axis.text.x = element_text(angle =45, hjust = 1))
+
+```
+
+#
+
+Regarding the second question, whether trade blocs predictably increase national economic growth rates, a logistic regression model was used to analyse whether a linear combination of all seven economic indicators - using data from all 24 nations across 2000 to 2022 - is stronger for those nations within trade blocs compared to those not within blocs. That is, the model is proportional to:
+
+
+
+$$ln(Probability.of.Trade.Bloc) = \beta_{0} + \beta_{1} Year + \beta_{2} GDP.growth$$ 
+$$ + \beta_{3} GDP/Capita + \beta_{4} Foreign.Direct.Investment + \beta_{5} Carbon.Intensity$$ 
+$$ +\beta_{6} Methane.Emissions + \beta_{7} Health.Expenditure + \beta_{8} Measles.Immunisation$$
+
+
+Where $\beta_{i}$ is equal to the weight each variable holds in determining if the nation is from a trade bloc or not. Moreover, logistic regression was chosen due to the larger number of observations which will be included in the model, as well as because the number of independent variables used as predictors is larger than 2-dimensions (James et al., 2021). Should this model be accurate, this analysis will add to the literature that international trade liberalisation plays a significant part in accelerating economic development. The results of this logistic regression model are presented in Table 7 (where the $\beta_{i}$ values are titled "estimate" and have statistically significant relationships with the response variable if their p-value is less than 0.05):
+
+
+```{r, echo=FALSE, warning = FALSE}
+
+# Partition data:
+
+Indicators2 <- na.omit(Indicators) %>%
+  mutate("Trade Bloc Status" = ifelse(`Trade Bloc Position` == "Trade Bloc", 1, 0)) %>% dplyr::select(-(Country), -(Region), -(`Trade Bloc Position`)) %>% dplyr::select(Year, `Trade Bloc Status`, everything())
+
+set.seed(42)
+
+train.index <- sample(1:dim(Indicators2)[1], dim(Indicators2)[1]*0.7) 
+train.df2 <- Indicators2[train.index, ]
+test.df2 <- Indicators2[-train.index, ]
+
+# Run logistic regression over training data, using general linear model with family = "binomial" to fit a logistic regression:
+logit.reg <- glm(`Trade Bloc Status`~ . , data = train.df2,  family = "binomial")
+
+tidy(logit.reg) %>%
+knitr::kable(,caption = "Logistic Regression Model") 
+
+```
+
+
+Table 8 shows the model's predictions against actual test data. That is, for 15 random nations from any year between 2000 to 2022, the table shows what the nation's trade bloc status is (1 if in a trade bloc, 0 if not) and what the model would predict is based on the 7 economic indicators and the year. In order to check for model accuracy Table 9 presents the model's classifications of whether nations are in a trade bloc or not, within the context of whether they are or aren't based on the real data. Table 10 then presents the sensitivity rate (the proportion of trade bloc nations that are classified as trade bloc nations) and specificity rate (the proportion of non-trade bloc nations that are classified as non-trade bloc nations).
+
+```{r, echo=FALSE}
+
+# Evaluate model over test data, remove response variable for prediction purposes, and use predict() with type = "response" to compute predicted probabilities:
+
+test.df_2 <- test.df2 %>% dplyr::select(-`Trade Bloc Status`)
+logit.reg.pred <- predict(logit.reg, test.df_2, type = "response")
+
+# Displaying the first fifteen predicted and actual value:
+
+data.frame("Actual Status" = test.df2$`Trade Bloc Status`, "Predicted Status" = logit.reg.pred)[1:15,] %>%
+  knitr::kable(,caption = "Logistic Regression Model of Trade Bloc predictions (%) compared to Actual Data - 15 observations (where within a Trade Bloc = 1 and not within a Trade Bloc = 0)")
+
+# Calculate Sensitivity and Specificity:
+
+Accuracy_Table <- table(test.df2$`Trade Bloc Status`, logit.reg.pred>0.5)
+colnames(Accuracy_Table) <- c("Predicted Non Trade Bloc", "Predicted Trade Bloc")
+rownames(Accuracy_Table) <- c("Actual Non Trade Bloc", "Actual Trade Bloc")
+Accuracy_Table %>% 
+  knitr::kable(,caption = "Classification Totals")
+
+Sensitivity <- (92/97)
+Specificity <- (34/37)
+Misclass <- (19/132)
+
+Misclassification2 = matrix(c((Sensitivity), (Specificity), (Misclass)), ncol = 3, byrow = TRUE)
+colnames(Misclassification2) = c("Sensitivity", "Specificity", "Misclassification")
+rownames(Misclassification2) = c("Rate")
+Misclassification_2 = as.table(Misclassification2)
+Misclassification_2 %>% 
+  knitr::kable(,caption = "Classification Rates")
+```
+
+
+# Discussion
+
+The first question this report asked was: do nations within a similar continental region share similar economic growth trends? A quadratic discriminant analysis was therefore used to model whether the 7 economic indicators and time could predict if a nation with those characteristics predictably came from a broader continental region: Africa, Asia or Latin America. Because only GDP growth and carbon emission intensity (in the absence of Asian outliers (refer to Figure 2)) were approximately normal (refer to Figure 1), the model was reduced to predicting spatial regions based on the combination of GDP growth and carbon emissions: 
+
+
+$$ Regional.Economic.Classification = f(GDP.Growth, Carbon.Emission.Intensity)$$  
+
+
+The initial model showed a considerable error rate of 0.518 (Figure 3) that was especially erratic at the decision boundary of the three regional areas (Figure 4). This finding was reinforced by Table 3, where the model – when evaluated across the testing data - showed that whilst it consistently modelled when nations were from Latin America it was unreliable in predicting when nations were from Asia or Africa. Figure 5 illustrates this point further, illustrating that a very low false positive rate exists for the prediction of nations from Latin America, but that for the other regions the misclassification rate was quite high. Thus, the misclassification rate given (Table 6) of 43.94%, may be much higher in the absence of data from Latin American nations. 
+
+As such, the results from this analysis are inconsistent: the model behaves exceptionally well when determining - in a binary sense - whether nations with a certain GDP growth and carbon emission intensity level are from Latin America or not, however when nations are not from the Latin American region this model indicated that the two economic indicators were not able to reliably predict other broader geographical regions. Proponents of spatial economics may propose that this is because Latin American nations share a stronger set of common values (such as language and religion) leading to a greater spatial dependence and similar economic development (Capello, 2015; Anselin, 2010), whereas Asia and Africa are too spatially independent due to dissimilar values and histories. Other limitations to this model were that the indicators were only approximately normal and that carbon emission intensity was skewed significantly to the right for data from Asia, suggesting that data was unfit for the quadratic discriminant analysis. Moreover, other lurking economic variables may also exist which explain why Latin American nations were strongly tied to their broader region, but Asian and African nations were not. 
+
+The second question this report analysed was whether nations within trade blocs had stronger economic growth rates and shared similar economic patterns compared to nations not within blocs. A logistic regression model was used which modelled the probability of classifying a nation as existing within a trade bloc as a function of the seven economic indicators and time, all weighted by $\beta_{i}$ -coefficients. The initial model presented in Table 7 notes that seven of eight predictor variables were statistically significant to the classification, but that GDP growth was not (with a p-value of 0.128). The model also gives a $\beta_{i}$ -estimate of zero for foreign direct investment, such that an increase in foreign direct investment has no effect on the classification of a nation as being included in a trade bloc or not. The inference from this is that foreign direct investment and GDP growth are not affected by the trade liberalisation policies of being within a trade bloc, although this is contrary to the literature (Jong-Wha et al., 2008). Indeed, this is confirmed by Figure 6 which shows that average GDP growth rates were as randomly scattered for non-trade bloc members between 2000 to 2022, as they were for trade bloc members within the same time span.
+
+```{r, echo = FALSE, message = FALSE}
+# Create plot that show the GDP Growth for Trade & Non-Trade Blocs:
+
+GDP_blocs <- Indicators %>% dplyr::select(Year, `Trade Bloc Position`, `GDP Growth (%)`)
+Year_GDP <- group_by(GDP_blocs, Year, `Trade Bloc Position`)
+Year_GDP_Summary <- summarise(Year_GDP, `Avg GDP Growth` = mean(`GDP Growth (%)`, na.rm = TRUE)) %>%  mutate_if(is.numeric, round, digits = 2)
+
+Year_GDP_Summary %>%
+ggplot(aes(Year, `Avg GDP Growth`)) +
+    geom_point() +
+    facet_wrap(~ `Trade Bloc Position`) +
+    labs(title = "Figure.6 Average GDP Growth per Year", y = "GDP Growth (%)", x = "Time (Years)") +
+    theme(axis.text.x = element_text(angle =45, hjust = 1))
+
+
+```
+
+The logistic regression thus modelled: 
+
+
+$$ln(Probability.of.Trade.Bloc) = 568.91 - 0.288 Year – 0.001 GDP/Capita - 37.248 Carbon.Intensity$$
+$$+ 0.056 Methane.Emissions + 0.075 Health.Expenditure + 0.164 Measles.Immunisation$$ 
+
+
+An interesting feature of the model is the impact that carbon emission intensity levels have on predicting trade bloc classification. Figure 7 confirms this significance, showing that non-trade bloc nations experienced much higher levels of carbon emission intensity across 2000 to 2022 than trade bloc member nations did.
+
+```{r, echo = FALSE, message = FALSE}
+
+# Create plot that show the Carbon Emission Intensity for Trade & Non-Trade Blocs:
+
+CEI_blocs <- Indicators %>% dplyr::select(Year, `Trade Bloc Position`, `Carbon Emission Intensity (kg/GDP)`)
+Year_Carbon <- group_by(CEI_blocs, Year, `Trade Bloc Position`)
+Year_Carbon_Summary <- summarise(Year_Carbon, `Avg Carbon Emissions` = mean(`Carbon Emission Intensity (kg/GDP)`, na.rm = TRUE)) %>%  mutate_if(is.numeric, round, digits = 2)
+
+Year_Carbon_Summary %>%
+ggplot(aes(Year, `Avg Carbon Emissions`)) +
+    geom_point() +
+    geom_line() +
+    facet_wrap(~ `Trade Bloc Position`) +
+    labs(title = "Figure.7 Average Carbon Emission Intensity per Year", y = "Carbon Emission Intensity (kg/GDP)", x = "Time (Years)") +
+    theme(axis.text.x = element_text(angle =45, hjust = 1))
+```
+
+
+The model, when evaluated across test data, gives the likelihood of a nation being within a trade bloc, over 10 cases, in Table 8. The model strongly predicts which nations are trade bloc members with all predictions that have a 90% or greater chance being trade-bloc members, however at the lower end the model was not so robust with only 2 out of 3 nations that had a less than 5% chance being non-trade bloc members. The misclassification statistics for the model (Tables 9 and 10) gave the misclassification rate at 14.39%, model sensitivity at 0.949 and model specificity at 0.919, indicating a rigorous model with low false negative predictions and low false positive predictions. 
+
+Overall, this model demonstrates a strong existing correlation between trade bloc membership, and health indicators (measles immunisation and health expenditure), environmental indicators (carbon emission intensity and methane emissions) and GDP per capita. While the trade liberalisation policies of trade blocs do not seem to influence overall GDP growth or the flows of foreign direct investment, they do play at part in affecting and normalising measures of increased health and environmental-externality reduction as well as individual wealth. These mixed results are in accordance with the literature (Berthelon, 2004; Jong-Wha et al., 2008) and may be improved by focusing more closely on whether trade blocs increase specific microeconomic welfare measures rather than macroeconomic GDP rates. 
+
+# Conclusion
+
+This report looked at data from 24 developing countries across 22 years from 2000 to 2022, emphasising 7 variables: GDP growth, GDP per capita, foreign direct investment, carbon and methane emissions, measles immunisation and health expenditure per capita. The report investigated whether these 24 developing nations could be predictably categorised as being from a broader region that they were spatially connected to, as well whether they could be classified as being in a trade bloc or not, depending on these economic factors as well as time.  
+
+Using quadratic discriminant analysis, this report found that a strong spatial dependence exists between Latin American countries such that a combination of carbon emission intensity levels and GDP growth rates readily predicts Latin Americans nations as being from that area. However, the model was not robust regarding nations from other areas, suggesting that spatial independence is stronger in Latin America or that lurking variables need consideration. Secondly, this report employed logistic regression to model the degree to which economic predictors were linked to trade bloc classification. The model was rigorous across the data suggesting that the indicators time, GDP per capita, health expenditure, measles immunisation, and methane and carbon emission levels, all significantly affected trade bloc predictability. The model emphasised the importance of carbon emission intensity levels on the probability of trade bloc membership, indicating the strong carbon-reducing policies of trade bloc members. 
+
+
+
+
+
+
+
+#
+
+#
+
+#
+
+#
+
+#
+
+#
+
+#
+
+#
+
+#
+
+#
+
+#
+
+#
+
+
+# References 
+
+Anselin, L. (2010). Thirty Years of Spatial Econometrics. *Papers in Regional Science, 89*(1), 4–26. https://doi.org/10.1111/j.1435-5957.2010.00279.x 
+ 
+Barro, R. (1991) Economic Growth in a Cross-section of Countries. *Quarterly Journal of Economics, 106*(2), 407–443. 
+
+Barro, R., & Sala-i Martin, X. (2004). *Economic Growth* (2nd ed.). MIT Press. 
+
+Ben-David, D., & Loewy, M. (2003). Trade and the Neoclassical Growth Model. *Journal of Economic Integration, 18*, 1–16. 
+
+Berthelon, M. (2004). *Growth Effects of Regional Integration Agreements* (278). Working Papers for Central Bank of Chile. 
+
+Bimonte, S., & Stabile, A. (2017). Land consumption and income in Italy: a case of inverted EKC. *Ecological Economics, 131*, 36–43. 
+
+Capello, R. (2015). *Regional Economics* (2nd ed.). Routledge. https://doi.org/10.4324/9781315720074 
+
+Gulmez, A., & Besel, F. (2018). *Economic Growth: Theory and Practice*. Cambridge Scholars Publishing. https://ebookcentral.proquest.com/lib/monash/reader.action?docID=5633062&ppg=1 
+
+Irwin, D. A. (2002). *Did Import Substitution Promote Growth in the Late Nineteenth Century?* (8751). National Bureau of Economic Research. 
+
+James, G., Witten, G., Hastie, T., & Tibshirani, R. (2021). *An Introduction to Statistical Learning: with Applications in R* (2nd ed.). Springer Nature. 
+
+Jong-Wha, L., Innwon, P., & Kwanho, S. (2008). Proliferating Regional Trade Arrangements: Why and Whither? *The World Economy, 31*(12), 1525–1557. 
+
+Kim, S. (2024). Transmission of economic growth between neighboring countries in Europe. *Applied Economics*, 1–16. https://doi.org/10.1080/00036846.2024.2399822 
+
+Krishna, P. (2005). *Trade blocs: economics and politics*. Cambridge University Press. 
+
+Romer, P. M. (1986). Increasing Returns and Long-Run Growth. *Journal of Political Economy, 94*(5), 1002-137. 
+
+Shi, Y., Zhang, Z., Chen, S. C., Cardenas-Barron, L. E., & Skouri, K. (2020). Optimal Replenishment Decisions for Perishable Products under Cash, Advance, and Credit Payments Considering Carbon Tax Regulations. *International Journal of Production Economics, 223*, 107514. 
+
+Solow, R. M. (1957). Technical Change and the Aggregate Production Function. *The Review of Economics and Statistics, 39*(3), 312-320. 
+
+Fumagalli, E., Pinna Pintor, M., & Suhrcke, M. (2024). The impact of health on economic growth: A narrative literature review. *Health policy (Amsterdam), 143*, 105039-105039. https://doi.org/10.1016/j.healthpol.2024.105039 
+McDonald, S., & Roberts, J. (2006). AIDS and economic growth: a human capital approach. *Journal of Development Economics, 80*(1), 228-250. 
+
+World Bank. (2000, August). Trade Blocs. *The World Bank.* https://documents1.worldbank.org/curated/pt/487761468765040468/pdf/multi-page.pdf  
+
+
+# Code
+
+## Load libraries:
+
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(knitr)
+library(kableExtra)
+library(MASS)
+library(broom)
+library(klaR)
+
+## Read in data:
+Indicators <- as_tibble(read.csv("data/Indicators.csv"))
+
+## Tidy Data Frame: remove rows 169 to 173 that have all missing values, remove variables of no use, rename year variables, pivot year variables to make them easier to read.
+
+Indicators <- Indicators[-(169:173),] %>% dplyr::select(-(Country.Code), -(Series.Code)) %>% rename(Country = Country.Name, Indicator = Series.Name, `2000` = X2000..YR2000., `2001` = X2001..YR2001., `2002` = X2002..YR2002., `2003` = X2003..YR2003., `2004` = X2004..YR2004., `2005` = X2005..YR2005., `2006` = X2006..YR2006., `2007` = X2007..YR2007., `2008` = X2008..YR2008., `2009` = X2009..YR2009., `2010` = X2010..YR2010., `2011` = X2011..YR2011., `2012` = X2012..YR2012., `2013` = X2013..YR2013., `2014` = X2014..YR2014., `2015` = X2015..YR2015., `2016` = X2016..YR2016., `2017` = X2017..YR2017., `2018` = X2018..YR2018., `2019` = X2019..YR2019., `2020` = X2020..YR2020., `2021` = X2021..YR2021., `2022` = X2022..YR2022.) %>% 
+  
+  pivot_longer(c(`2000`, `2001`, `2002`, `2003`, `2004`, `2005`, `2006`, `2007`, `2008`, `2009`, `2010`, `2011`, `2012`, `2013`, `2014`, `2015`, `2016`, `2017`, `2018`, `2019`, `2020`, `2021`, `2022`), names_to = "Year", values_to = "Cases") %>%
+
+  pivot_wider(names_from = Indicator, values_from = Cases) %>% 
+  
+  rename(`Carbon Emission Intensity (kg/GDP)` = `Carbon intensity of GDP (kg CO2e per 2021 PPP $ of GDP)`, `Health Expenditure (USD)` = `Domestic general government health expenditure per capita (current US$)`, `Foreign Direct Investment (USD)` = `Foreign direct investment, net inflows (BoP, current US$)`, `GDP Growth (%)` = `GDP growth (annual %)`, `GDP per Capita (USD)` = `GDP per capita (current US$)`, `Measles Immunization (% of children 12-23 months)` = `Immunization, measles (% of children ages 12-23 months)`, `Total Methane Emissions (Mt CO2e)` = `Methane (CH4) emissions (total) excluding LULUCF (Mt CO2e)`) %>%
+
+  mutate(`Carbon Emission Intensity (kg/GDP)` = as.numeric(`Carbon Emission Intensity (kg/GDP)`), `Health Expenditure (USD)` = as.numeric(`Health Expenditure (USD)`), `Foreign Direct Investment (USD)` = as.numeric(`Foreign Direct Investment (USD)`), `GDP Growth (%)` = as.numeric(`GDP Growth (%)`), `GDP per Capita (USD)` = as.numeric(`GDP per Capita (USD)`), `Measles Immunization (% of children 12-23 months)` = as.numeric(`Measles Immunization (% of children 12-23 months)`), `Total Methane Emissions (Mt CO2e)` = as.numeric(`Total Methane Emissions (Mt CO2e)`), Year = as.numeric(Year)) %>%
+
+  mutate_if(is.numeric, round, digits = 2) %>%
+  
+  arrange(Year)
+
+## Group countries by continent:
+
+Indicators <- Indicators %>% mutate("Asia" = ifelse(Country == "Afghanistan" | Country == "Azerbaijan" | Country == "Bhutan" | Country == "Indonesia" | Country == "Iraq" | Country == "Malaysia" | Country == "Pakistan" | Country == "Turkmenistan", 1, 0), "Africa" = ifelse(Country == "Botswana" | Country == "Cameroon" | Country == "Chad" | Country == "Congo, Rep." | Country == "Kenya" | Country == "Libya" | Country == "Lesotho" | Country == "Morocco", 1, 0), "Latin America" = ifelse(Country == "Barbados" | Country == "Bolivia" | Country == "Brazil" | Country == "Chile" | Country == "Colombia" | Country == "El Salvador" | Country == "Guyana" | Country == "Paraguay", 1, 0)) %>% pivot_longer(c("Asia", "Africa", "Latin America"), names_to = "Region", values_to = "Value") %>% filter(Value ==1) %>% dplyr::select(-(Value)) %>% dplyr::select(Year, Country, Region, everything())
+
+## Introduce the variable "Trade Bloc Position":
+
+Indicators <- Indicators %>% mutate("Trade Bloc" = ifelse(Country == "Indonesia" | Country == "Malaysia" | Country == "Bhutan" | Country == "Pakistan" | Country == "El Salvador" | Country == "Bolivia" | Country == "Brazil" | Country == "Colombia" | Country == "Chile" | Country == "Paraguay" | Country == "Barbados" | Country == "Kenya" | Country == "Botswana" | Country == "Lesotho", 1, 0), "Non Trade Bloc" = ifelse(Country == "Afghanistan" | Country == "Azerbaijan" | Country == "Iraq" | Country == "Turkmenistan" | Country == "Guyana" | Country == "Cameroon" | Country == "Congo, Rep" | Country == "Chad" | Country == "Libya" | Country == "Morocco", 1, 0)) %>% pivot_longer(c("Trade Bloc", "Non Trade Bloc"), names_to = "Trade Bloc Position", values_to = "Value") %>% filter(Value ==1) %>% dplyr::select(-(Value)) %>% dplyr::select(Year, Country, Region, `Trade Bloc Position`, `GDP Growth (%)`, `GDP per Capita (USD)`, `Foreign Direct Investment (USD)`, `Carbon Emission Intensity (kg/GDP)`, `Total Methane Emissions (Mt CO2e)`, `Health Expenditure (USD)`, `Measles Immunization (% of children 12-23 months)`)
+
+## Create indicators table for first 12 rows: 
+
+my_kable = function(x, max.rows = 12, ...) {
+  kable(x[1:max.rows, ], ...)}
+my_kable(Indicators, caption = "Economic Indicators 2000 - 2022") %>%
+  kable_styling(full_width = FALSE) %>% 
+  column_spec(1, width = "1cm") %>%
+  column_spec(2, width = "2cm") %>%
+  column_spec(3, width = "1.5cm") %>%
+  column_spec(4, width = "1cm") %>%
+  column_spec(5, width = "0.7cm") %>% 
+  column_spec(6, width = "1cm") %>% 
+  column_spec(7, width = "1cm") %>% 
+  column_spec(8, width = "1.5cm") %>% 
+  column_spec(9, width = "1.5cm") %>% 
+  column_spec(10, width = "1cm") %>% 
+  column_spec(11, width = "1.5cm")
+
+## Check if variance & co-variances for the different indicators are homogeneous:
+
+Variances_Table <- na.omit(Indicators) %>%
+    dplyr::select(-(Country), -(`Trade Bloc Position`)) %>%
+    group_by(Region) %>%
+    summarise_all(var) %>%
+    mutate_if(is.numeric, round, digits = 2)
+
+
+Variances_Table <- kable(Variances_Table, caption = "Variances and Co-Variances for Econimic Indicators and Time per Region") %>%
+  kable_styling(full_width = TRUE) %>%
+  column_spec(1, width = "0.5cm") %>%
+  column_spec(2, width = "1cm") %>% 
+  column_spec(3, width = "1cm") %>% 
+  column_spec(4, width = "1cm") %>%
+  column_spec(5, width = "1.5cm") %>% 
+  column_spec(6, width = "1.5cm") %>% 
+  column_spec(7, width = "1.5cm") %>% 
+  column_spec(8, width = "1.5cm") %>% 
+  column_spec(9, width = "1.5cm")
+
+Variances_Table
+
+
+## Check if the economic variables behave with normality for the 3 regions:
+
+Density_Plot <-  Indicators %>% dplyr::select(-(Country), -(`Trade Bloc Position`)) %>%
+    pivot_longer(cols = -Region, names_to = "Economic Indicator", values_to = "Value") %>% 
+    ggplot(aes(x= Value, col= Region)) +
+    geom_density() +
+    facet_wrap(~ `Economic Indicator`, nrow = 4, scales = 'free') + 
+    theme(strip.text = element_text(size=8)) +
+    labs(caption = "Figure 1. Density Plots of 7 Economic Indicators & Time for each Region")
+
+Density_Plot
+
+## Check for outliers with Carbon Intensity:
+
+DP_data <- Indicators %>% dplyr::select(Region, `Carbon Emission Intensity (kg/GDP)`)
+ ggplot(DP_data, aes(y= `Carbon Emission Intensity (kg/GDP)`)) +
+    geom_boxplot() +
+    facet_wrap(~ `Region`) + 
+    labs(title ="Boxplot for Carbon Intensity per Region", caption = "Figure. 2")
+
+## Partition data:
+
+Indicators1 <- na.omit(Indicators) %>% 
+  dplyr::select(Region, `GDP Growth (%)`, `Carbon Emission Intensity (kg/GDP)`) %>% 
+  mutate(Region = as.factor(Region))
+
+set.seed(33)
+
+train_index <- sample(1:dim(Indicators1)[1], dim(Indicators1)[1]*0.7) 
+train.df1 <- Indicators1[train_index, ]
+test.df1 <- Indicators1[-train_index, ]
+
+## Create QDA model with training data and visualise decision boundaries
+
+QDA_model <- qda(Region ~ ., data = train.df1)
+QDA_model
+
+## Create Decision Boundary Graph:
+
+train.df11 <- train.df1 %>% rename(Carbon_Intensity = `Carbon Emission Intensity (kg/GDP)`, GDP_Growth = `GDP Growth (%)`)
+
+partimat(Region ~ Carbon_Intensity + GDP_Growth, data = train.df11, method = "qda",  main = "Figure. 4 Decision Boundaries of the QDA Model")
+
+## Test QDA model with testing data
+
+QDA_predictions <- predict(QDA_model, newdata = test.df1)
+
+## Create table to show real versus predicted classifications for first 10 data entries:
+
+Region_frame <- data.frame("Region" = test.df1$Region)[1:10,]
+Class_frame <- data.frame("Predicted Region" = QDA_predictions$class)[1:10,]
+
+Table_Regions <- tibble(Region_frame, Class_frame) 
+colnames(Table_Regions) <- c("Region", "Predicted Region")
+
+Table_Regions %>% 
+    knitr::kable(,caption = "Modelled Regions for first 10 data observations")
+
+## Create table showing posterior values:
+
+head(QDA_predictions$posterior, 10) %>%
+  knitr::kable(,caption = "Model Prediction for Probability that Nations are within the Predicted Regions")
+
+## Create misclassification table for QDA model:
+
+Misclassification_table <- table(QDA_predictions$class, test.df1$Region)
+colnames(Misclassification_table) <- c("Predicted Africa", "Predicted Asia", "Predicted Latin America")
+rownames(Misclassification_table) <- c("Actual Africa", "Actual Asia", "Actual Latin America")
+
+Misclassification_table  %>% 
+  knitr::kable(,caption = "Classification Totals") 
+
+## Calculate misclassification rate for QDA model:
+
+Misclassification1 <- mean(QDA_predictions$class != test.df1$Region)*100
+Misclassification1 %>%
+  knitr::kable(,caption = "Misclassification Rate (%)")
+
+## Create plot that shows the predicted classifications for actual regions:
+
+Misclassification_table <- as.data.frame(Misclassification_table)
+
+Misclassification_table %>% 
+  ggplot(aes(Var2, Freq, colour = Var2)) +
+  geom_col() +
+  facet_wrap(~ Var1) +
+  labs(title = "Figure.4 Model Predictions for Tesing Data", y = "# of Predictions", x = "Model Predictions") +
+  theme(axis.text.x = element_text(angle =45, hjust = 1))
+
+## Partition data:
+
+Indicators2 <- Indicators2 <- na.omit(Indicators) %>%
+  mutate("Trade Bloc Status" = ifelse(`Trade Bloc Position` == "Trade Bloc", 1, 0)) %>% dplyr::select(-(Country), -(Region), -(`Trade Bloc Position`)) %>% dplyr::select(Year, `Trade Bloc Status`, everything())
+
+
+set.seed(42)
+
+train.index <- sample(1:dim(Indicators2)[1], dim(Indicators2)[1]*0.7) 
+train.df2 <- Indicators2[train.index, ]
+test.df2 <- Indicators2[-train.index, ]
+
+## Run logistic regression over training data, using general linear model with family = "binomial" to fit a logistic regression:
+
+logit.reg <- glm(`Trade Bloc Status`~ . , data = train.df2,  family = "binomial")
+
+tidy(logit.reg) %>%
+knitr::kable(,caption = "Logistic Regression Model") 
+
+## Evaluate model over test data, remove response variable for prediction purposes, and use predict() with type = "response" to compute predicted probabilities:
+
+test.df_2 <- test.df2 %>% dplyr::select(-`Trade Bloc Status`)
+logit.reg.pred <- predict(logit.reg, test.df_2, type = "response")
+
+## Displaying the first ten predicted and actual value:
+
+data.frame(actual = test.df2$`Trade Bloc Status`, predicted = logit.reg.pred)[1:15,] %>% 
+  knitr::kable(,caption = "Logistic Regression Model of Trade Bloc predictions (%) compared to Actual Data for 15 observations (where Nations within a Trade Bloc = 1 and not within a Trade Bloc = 0)")
+
+## Calculate Sensitivity and Specificity:
+
+Accuracy_Table <- table(test.df2$`Trade Bloc Status`, logit.reg.pred>0.5)
+colnames(Accuracy_Table) <- c("Predicted Non Trade Bloc", "Predicted Trade Bloc")
+rownames(Accuracy_Table) <- c("Actual Non Trade Bloc", "Actual Trade Bloc")
+Accuracy_Table %>% 
+  knitr::kable(,caption = "Classification Totals")
+
+Sensitivity <- (92/97)
+Specificity <- (34/37)
+
+Misclassification2 = matrix(c((Sensitivity), (Specificity)), ncol = 2, byrow = TRUE)
+colnames(Misclassification2) = c("Sensitivity", "Specificity")
+rownames(Misclassification2) = c("Rate")
+Misclassification_2 = as.table(Misclassification2)
+Misclassification_2 %>% 
+  knitr::kable(,caption = "Classification Rates")
+
+## Create plot that show the GDP Growth for Trade & Non-Trade Blocs:
+
+GDP_blocs <- Indicators %>% dplyr::select(Year, `Trade Bloc Position`, `GDP Growth (%)`)
+Year_GDP <- group_by(GDP_blocs, Year, `Trade Bloc Position`)
+Year_GDP_Summary <- summarise(Year_GDP, `Avg GDP Growth` = mean(`Carbon Emission Intensity (kg/GDP)`, na.rm = TRUE)) %>%  mutate_if(is.numeric, round, digits = 2)
+
+Year_GDP_Summary %>%
+ggplot(aes(Year, `Avg GDP Growth`)) +
+    geom_point() +
+    facet_wrap(~ `Trade Bloc Position`) +
+    labs(title = "Figure.6 Average GDP Growth per Year", y = "GDP Growth (%)", x = "Time (Years)") +
+    theme(axis.text.x = element_text(angle =45, hjust = 1))
+
+## Create plot that show the Carbon Emission Intensity for Trade & Non-Trade Blocs:
+
+CEI_blocs <- Indicators %>% dplyr::select(Year, `Trade Bloc Position`, `Carbon Emission Intensity (kg/GDP)`)
+Year_Carbon <- group_by(CEI_blocs, Year, `Trade Bloc Position`)
+Year_Carbon_Summary <- summarise(Year_Carbon, `Avg Carbon Emissions` = mean(`Carbon Emission Intensity (kg/GDP)`, na.rm = TRUE)) %>%  mutate_if(is.numeric, round, digits = 2)
+
+Year_Carbon_Summary %>%
+ggplot(aes(Year, `Avg Carbon Emissions`)) +
+    geom_point() +
+    geom_line() +
+    facet_wrap(~ `Trade Bloc Position`) +
+    labs(title = "Figure.7 Average Carbon Emission Intensity per Year", y = "Carbon Emission Intensity (kg/GDP)", x = "Time (Years)") +
+    theme(axis.text.x = element_text(angle =45, hjust = 1))
+
